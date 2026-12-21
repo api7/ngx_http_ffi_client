@@ -52,6 +52,8 @@ static void ngx_http_ffi_client_op_reset(ngx_http_ffi_client_op_t *op);
 static void ngx_http_ffi_client_op_pool_cleanup(void *data);
 static void ngx_http_ffi_client_cleanup(void *data);
 static void ngx_http_ffi_client_close(ngx_http_ffi_client_op_t *op);
+static ngx_uint_t ngx_http_ffi_client_request_unsent(
+    ngx_http_ffi_client_op_t *op);
 static void ngx_http_ffi_client_finalize(ngx_http_ffi_client_op_t *op,
     ngx_int_t rc, const char *msg);
 static ngx_int_t ngx_http_ffi_client_handle_write_wait(
@@ -2030,6 +2032,18 @@ ngx_http_ffi_client_close(ngx_http_ffi_client_op_t *op)
 }
 
 
+/*
+ * A peer may answer before it has read the whole request. The bytes still
+ * unwritten are what it expects next, so the next request on this connection
+ * would be read as their remainder.
+ */
+static ngx_uint_t
+ngx_http_ffi_client_request_unsent(ngx_http_ffi_client_op_t *op)
+{
+    return op->request != NULL && op->request->pos < op->request->last;
+}
+
+
 static void
 ngx_http_ffi_client_finalize(ngx_http_ffi_client_op_t *op, ngx_int_t rc,
     const char *msg)
@@ -2103,6 +2117,7 @@ ngx_http_ffi_client_finalize(ngx_http_ffi_client_op_t *op, ngx_int_t rc,
     if (rc == NGX_OK
         && op->keepalive
         && !op->parser.connection_close
+        && !ngx_http_ffi_client_request_unsent(op)
         && ngx_http_ffi_client_keepalive_save(op) == NGX_OK)
     {
         /* saved for reuse */
@@ -2436,7 +2451,8 @@ ngx_http_ffi_client_ffi_send_request(ngx_http_request_t *r,
     /* sending again over an unread response (or one that must close) would desync the connection */
     if (op->request_sent
         && (!op->parser.done || op->parser.connection_close
-            || op->close_requested))
+            || op->close_requested
+            || ngx_http_ffi_client_request_unsent(op)))
     {
         return ngx_http_ffi_client_set_err(err, errlen,
                                            op->parser.done
@@ -2656,7 +2672,8 @@ ngx_http_ffi_client_ffi_set_keepalive(ngx_http_request_t *r,
         || !op->keepalive || op->keepalive_key.len == 0
         || op->parser.connection_close
         || op->close_requested
-        || (op->request_sent && !op->parser.done))
+        || (op->request_sent && !op->parser.done)
+        || ngx_http_ffi_client_request_unsent(op))
     {
         ngx_http_ffi_client_ffi_close(op);
         return ngx_http_ffi_client_set_err(err, errlen,

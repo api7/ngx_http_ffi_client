@@ -140,6 +140,10 @@ so tier 1 is an extension.
   the `set_keepalive` that parks the first connection in it. `connect` without a
   `pool_size` leaves the sizing to `set_keepalive`, which falls back to `30`.
 - A full pool makes room by closing its least recently used connection.
+- A connection is pooled only once its request was written in full and its
+  response read to the end. A peer that answers early, before taking the whole
+  request body, leaves the connection closed: `set_keepalive` returns
+  `nil, "connection not reusable"` and `request_uri` does not park it.
 
 The one-shot `request_uri{ keepalive = { pool, pool_size, idle_timeout } }`
 resolves the same defaults and shares the same pools, so a pool name reaches the
